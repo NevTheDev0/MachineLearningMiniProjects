@@ -6,6 +6,7 @@ import cv2
 import pyautogui
 import pydirectinput
 
+
 class Macro:
     def __init__(self, detector):
         self.detector = detector
@@ -19,13 +20,15 @@ class Macro:
         self.max_spins = 1000
         self.click_time = None
 
-    def on_press(self,key):
+    def on_press(self, key):
         if key == keyboard.Key.f6 and self.state == "PAUSED":
             self.state = "READY"
             print(self.state)
+
         elif key == keyboard.Key.f7 and self.state != "STOPPED":
             self.state = "PAUSED"
             print(self.state)
+
         elif key == keyboard.Key.f8:
             self.state = "STOPPED"
             print(self.state)
@@ -42,8 +45,17 @@ class Macro:
             self.candidate_race = best_race
 
     def check_timeout(self, best_race, img):
-        if self.state in ("ROLLING", "CONFIRMING") and self.click_time is not None and time.perf_counter() - self.click_time >= 15:
-            if self.state == "ROLLING" and best_race == "Unknown" and self.consecutive_frames >= 5:
+        if (
+            self.state in ("ROLLING", "CONFIRMING")
+            and self.click_time is not None
+            and time.perf_counter() - self.click_time >= 15
+        ):
+            if (
+                self.state == "ROLLING"
+                and best_race == "Unknown"
+                and self.consecutive_frames >= 5
+                and self.detector.detect_confirmation() < 0.90
+            ):
                 print("YOOO CHECK GAME MIGHT BE LUNARIAN!!!")
                 winsound.Beep(1000, 1000)
 
@@ -55,10 +67,17 @@ class Macro:
 
             if self.state != "STOPPED":
                 self.state = "PAUSED"
+
             self.click_time = None
 
     def handle_reroll(self, best_race):
-        if self.state == "READY" and best_race in self.detector.templates and best_race != "Cyborg" and self.consecutive_frames >= 5 and self.spin_count < self.max_spins:
+        if (
+            self.state == "READY"
+            and best_race in self.detector.templates
+            and best_race != "Cyborg"
+            and self.consecutive_frames >= 5
+            and self.spin_count < self.max_spins
+        ):
             self.state = "ROLLING"
             print("Moving mouse...")
 
@@ -93,6 +112,7 @@ class Macro:
             if self.state == "CONFIRMING" and self.is_focused():
                 pyautogui.click()
                 self.click_time = time.perf_counter()
+
             elif self.state == "CONFIRMING":
                 self.state = "PAUSED"
                 return
@@ -108,28 +128,53 @@ class Macro:
             if self.confirm_frames == 5:
                 print("Cyborg confirmation detected")
 
-                pydirectinput.moveTo(1103, 561)
-                time.sleep(0.5)
+                for attempt in range(3):
+                    if self.state != "CONFIRMING":
+                        return
 
-                confirm_score = self.detector.detect_confirmation()
+                    if not self.is_focused() or self.spin_count >= self.max_spins:
+                        self.state = "PAUSED"
+                        return
 
-                if (
-                    self.state == "CONFIRMING"
-                    and self.is_focused()
-                    and confirm_score >= 0.90
-                    and self.spin_count < self.max_spins
-                ):
-                    self.state = "ROLLING"
+                    pydirectinput.moveTo(1103, 561)
+                    time.sleep(0.5)
+
+                    if self.state != "CONFIRMING":
+                        return
+
+                    if not self.is_focused():
+                        self.state = "PAUSED"
+                        return
+
+                    if self.detector.detect_confirmation() < 0.90:
+                        self.state = "PAUSED"
+                        print("Confirmation menu unexpectedly disappeared.")
+                        return
+
+                    print(f"Confirmation attempt {attempt + 1}/3")
                     pyautogui.click()
-                    self.click_time = time.perf_counter()
-                    self.spin_count += 1
+                    time.sleep(1)
 
-                    print(f"Spin: {self.spin_count}/{self.max_spins}")
+                    if self.state != "CONFIRMING":
+                        return
 
-                elif self.state == "CONFIRMING":
-                    self.state = "PAUSED"
-                    print("Confirmation failed. Macro paused.")
+                    if not self.is_focused():
+                        self.state = "PAUSED"
+                        return
 
+                    if self.detector.detect_confirmation() < 0.90:
+                        self.state = "ROLLING"
+                        self.click_time = time.perf_counter()
+                        self.spin_count += 1
+                        self.confirm_frames = 0
+
+                        print(f"Spin: {self.spin_count}/{self.max_spins}")
+                        return
+
+                self.state = "PAUSED"
+                self.click_time = None
+                self.confirm_frames = 0
+                print("Cyborg confirmation failed after 3 attempts.")
 
     def handle_race_change(self, best_race, best_score):
         if best_race != self.previous_race and self.consecutive_frames >= 5:
@@ -159,11 +204,15 @@ class Macro:
         listener.start()
 
         while self.state != "STOPPED":
-            if self.state in ("READY", "ROLLING", "CONFIRMING") and not self.is_focused():
+            if (
+                self.state in ("READY", "ROLLING", "CONFIRMING")
+                and not self.is_focused()
+            ):
                 self.state = "PAUSED"
                 print("Roblox lost focus. Macro paused.")
 
             best_race, best_score, img = self.detector.detect_race()
+
             self.update_streak(best_race)
             self.check_timeout(best_race, img)
             self.handle_race_change(best_race, best_score)
